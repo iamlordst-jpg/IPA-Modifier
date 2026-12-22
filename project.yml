@@ -45,3 +45,20 @@ targets:
             UTTypeConformsTo: [public.zip-archive]
             UTTypeTagSpecification:
               public.filename-extension: [ipa]
+  Smoke:
+    type: bundle.ui-testing
+    platform: iOS
+    sources: [UITests]
+    dependencies:
+      - target: IPAModifier
+    settings:
+      base:
+        GENERATE_INFOPLIST_FILE: YES
+schemes:
+  Smoke:
+    build:
+      targets:
+        IPAModifier: all
+        Smoke: [test]
+    test:
+      targets: [Smoke]

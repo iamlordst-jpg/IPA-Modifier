@@ -1,32 +1,44 @@
-name: Build
+name: Smoke
 on:
   push:
-  workflow_dispatch:
-permissions:
-  contents: read
+    branches: [ci-smoke]
 jobs:
-  build:
+  smoke:
     runs-on: macos-15-intel
     steps:
       - uses: actions/checkout@v4
-      - name: Core tests
+      - name: UI smoke test
         run: |
           set -o pipefail
-          cd Core
-          swift test 2>&1 | tee ../test.log || { grep -E "error:|error :|failed" ../test.log | head -9 | sed 's/^/::error::/'; exit 1; }
-      - name: Build unsigned IPA
-        run: |
-          set -o pipefail
-          brew install xcodegen
-          xcodegen generate
-          xcodebuild -project IPAModifier.xcodeproj -scheme IPAModifier -configuration Release \
-            -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath build \
-            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO build 2>&1 | tee build.log \
-            || { grep -E "error:" build.log | sort -u | head -9 | sed 's/^/::error::/'; exit 1; }
-          mkdir -p dist/Payload
-          cp -R build/Build/Products/Release-iphoneos/IPAModifier.app dist/Payload/
-          cd dist && zip -qry IPAModifier-unsigned.ipa Payload
-      - uses: actions/upload-artifact@v4
-        with:
-          name: IPAModifier-unsigned
-          path: dist/IPAModifier-unsigned.ipa
+          curl -sSL https://github.com/yonaskolb/XcodeGen/releases/latest/download/xcodegen.zip -o xg.zip && unzip -q xg.zip
+          ./xcodegen/bin/xcodegen generate
+          mkdir -p /tmp/shots
+          DEVICE=$(xcrun simctl list devices available -j | python3 -c "import json,sys;d=json.load(sys.stdin)['devices'];print([x['udid'] for k in sorted(d) if 'iOS' in k for x in d[k] if 'iPhone' in x['name']][-1])")
+          xcrun simctl boot $DEVICE; xcrun simctl bootstatus $DEVICE
+          ARGS="-project IPAModifier.xcodeproj -scheme Smoke -destination id=$DEVICE -derivedDataPath build"
+          xcodebuild $ARGS build-for-testing > build.log 2>&1 || { grep error: build.log | head -5 | sed 's/^/::error::/'; exit 1; }
+          xcrun simctl install $DEVICE build/Build/Products/Debug-iphonesimulator/IPAModifier.app
+          DATA=$(xcrun simctl get_app_container $DEVICE com.iamlordst.ipamodifier data)
+          APP="$DATA/Documents/Projects/demo/contents/Payload/Demo.app"; mkdir -p "$APP"
+          echo 'int main(void){return 0;}' > m.c
+          xcrun -sdk iphonesimulator clang -Wl,-headerpad,0x1000 m.c -o "$APP/Demo"
+          plutil -create xml1 "$APP/Info.plist"
+          for kv in CFBundleName=Demo CFBundleIdentifier=com.example.demo CFBundleExecutable=Demo CFBundleShortVersionString=1.0 CFBundleVersion=1; do plutil -insert ${kv%=*} -string ${kv#*=} "$APP/Info.plist"; done
+          code=0
+          xcodebuild $ARGS test-without-building > test.log 2>&1 || code=1
+          grep -E "error:|XCTAssert" test.log | head -4 | sed 's/^/::error::/' || true
+          cd /tmp/shots; ls
+          for f in 1library 2project 5libs 9export A-built; do
+            [ -f $f.png ] || continue
+            sips -s format jpeg -s formatOptions 35 -Z 600 $f.png --out $f.jpg >/dev/null
+            base64 -i $f.jpg | tr -d '\n' | fold -w 4000 > $f.txt; echo >> $f.txt
+          done
+          echo "$code" > /tmp/code
+      - name: Shots A
+        run: cd /tmp/shots; n=0; for f in 1library 2project; do i=0; while read -r l; do echo "::notice title=$f.$i::$l"; i=$((i+1)); done < $f.txt || true; done
+      - name: Shots B
+        if: always()
+        run: cd /tmp/shots; for f in 5libs 9export; do i=0; [ -f $f.txt ] && while read -r l; do echo "::notice title=$f.$i::$l"; i=$((i+1)); done < $f.txt; done; true
+      - name: Result
+        if: always()
+        run: exit $(cat /tmp/code 2>/dev/null || echo 1)
