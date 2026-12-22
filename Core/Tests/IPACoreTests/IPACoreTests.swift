@@ -101,7 +101,7 @@ final class IPACoreTests: XCTestCase {
 
     func testCertificateSigning() throws {
         // A throwaway CA, leaf certificate and CMS-wrapped profile, shaped like Apple's.
-        func openssl(_ args: [String]) throws { try run(["openssl"] + args) }
+        func openssl(_ args: [String]) throws { try run(["/usr/bin/openssl"] + args) }
         try openssl(["req", "-x509", "-newkey", "rsa:2048", "-nodes", "-keyout", "ca.key", "-out", "ca.pem",
                      "-days", "2", "-subj", "/CN=Test CA"])
         try openssl(["req", "-newkey", "rsa:2048", "-nodes", "-keyout", "leaf.key", "-out", "leaf.csr",
@@ -109,7 +109,12 @@ final class IPACoreTests: XCTestCase {
         try openssl(["x509", "-req", "-in", "leaf.csr", "-CA", "ca.pem", "-CAkey", "ca.key", "-CAcreateserial",
                      "-out", "leaf.pem", "-days", "2"])
         try openssl(["pkcs12", "-export", "-inkey", "leaf.key", "-in", "leaf.pem", "-certfile", "ca.pem",
+                     "-certpbe", "AES-256-CBC", "-keypbe", "AES-256-CBC", "-macalg", "sha256",
                      "-out", "id.p12", "-passout", "pass:secret"])
+        // The older encryption that Keychain Access exports, and the current AES form.
+        try openssl(["pkcs12", "-export", "-inkey", "leaf.key", "-in", "leaf.pem", "-certfile", "ca.pem",
+                     "-certpbe", "PBE-SHA1-RC2-40", "-keypbe", "PBE-SHA1-3DES", "-macalg", "sha1",
+                     "-out", "legacy.p12", "-passout", "pass:secret"])
         let plist: [String: Any] = [
             "Name": "Test profile", "TeamIdentifier": ["TEAM123456"],
             "Entitlements": ["application-identifier": "TEAM123456.*", "get-task-allow": true]]
@@ -128,6 +133,10 @@ final class IPACoreTests: XCTestCase {
         let details = try run(["codesign", "-dvvv", "--entitlements", "-", "--xml", workspace.appURL.path])
         XCTAssertTrue(details.contains("TeamIdentifier=TEAM123456"), details)
         XCTAssertTrue(details.contains("TEAM123456.com.example.demo"), details)
+
+        var legacy = identity
+        legacy.p12 = temp.appendingPathComponent("legacy.p12")
+        XCTAssertEqual(try Signer.check(legacy).teamID, "TEAM123456")
 
         identity.password = "wrong"
         XCTAssertThrowsError(try Signer.check(identity))

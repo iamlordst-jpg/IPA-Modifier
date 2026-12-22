@@ -272,7 +272,11 @@ ZSignAsset::OpenSSLInit::OpenSSLInit()
 
 bool ZSignAsset::CMSError()
 {
-	ERR_print_errors_fp(stdout);
+	// IPA Modifier change: report OpenSSL's reasons to the app instead of stdout.
+	ERR_print_errors_cb([](const char* line, size_t, void*) {
+		ZLog::Error(line);
+		return 1;
+	}, NULL);
 	return false;
 }
 
