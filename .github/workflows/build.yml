@@ -1,0 +1,33 @@
+name: Build
+on:
+  push:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: macos-15-intel
+    steps:
+      - uses: actions/checkout@v4
+      - name: Core tests
+        run: |
+          set -o pipefail
+          cd Core
+          swift test 2>&1 | tee ../test.log || { grep -E "error:|error :|failed" ../test.log | head -9 | sed 's/^/::error::/'; exit 1; }
+      - name: Build unsigned IPA
+        run: |
+          set -o pipefail
+          curl -fsSL https://github.com/yonaskolb/XcodeGen/releases/latest/download/xcodegen.zip -o "$RUNNER_TEMP/xcodegen.zip"
+          unzip -q "$RUNNER_TEMP/xcodegen.zip" -d "$RUNNER_TEMP"
+          "$RUNNER_TEMP/xcodegen/bin/xcodegen" generate
+          xcodebuild -project IPAModifier.xcodeproj -scheme IPAModifier -configuration Release \
+            -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO build 2>&1 | tee build.log \
+            || { grep -E "error:" build.log | sort -u | head -9 | sed 's/^/::error::/'; exit 1; }
+          mkdir -p dist/Payload
+          cp -R build/Build/Products/Release-iphoneos/IPAModifier.app dist/Payload/
+          cd dist && zip -qry IPAModifier-unsigned.ipa Payload
+      - uses: actions/upload-artifact@v4
+        with:
+          name: IPAModifier-unsigned
+          path: dist/IPAModifier-unsigned.ipa

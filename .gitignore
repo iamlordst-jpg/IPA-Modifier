@@ -1,0 +1,9 @@
+.build/
+build/
+dist/
+*.xcodeproj
+*.log
+*.p12
+*.mobileprovision
+.DS_Store
+App/Info.plist
