@@ -4,6 +4,17 @@
 
 An on-device iOS toolkit for inspecting, editing, patching, re-signing and repacking IPA files. Requires iOS 16 or later.
 
+## Install
+1. Open this repo's **Actions** tab, choose the newest successful **Build** run and download **IPAModifier-unsigned** (you need to be signed in to GitHub).
+2. Unzip it to get `IPAModifier-unsigned.ipa`.
+3. Sign and install it with SideStore, AltStore, Sideloadly or TrollStore.
+
+## Using it
+1. **Apps** tab: tap **+** and pick an IPA.
+2. Change what you need: details, icon, Info.plist, files, libraries, patches, entitlements.
+3. To re-sign with your own certificate, add the `.p12`, its password and the provisioning profile in **Certificates**.
+4. **Sign and export**, then **Build IPA** and share the result to your installer.
+
 ## Features
 - Import IPAs, browse, rename, replace, add and delete files, export a new IPA
 - Edit name, bundle ID, version, build, minimum iOS and any property list (tree or XML)
@@ -24,7 +35,7 @@ Everything runs on the device. No server is used.
 - Only modify apps you have the right to modify.
 
 ## Building
-GitHub Actions builds `IPAModifier-unsigned.ipa` on every push (Actions → run → Artifacts). Sign it with your sideloading tool.
+GitHub Actions runs the core tests and builds the unsigned IPA on every push.
 
 On a Mac:
 
