@@ -25,7 +25,7 @@ final class Smoke: XCTestCase {
             XCTAssertEqual(app.state, .runningForeground, "crashed opening \(item)")
             shot(name)
             if item == "Sign and export" {
-                app.staticTexts["Ad-hoc"].firstMatch.tap()
+                app.descendants(matching: .any).matching(NSPredicate(format: "label == %@", "Ad-hoc")).firstMatch.tap()
                 app.buttons["Build IPA"].firstMatch.tap()
                 sleep(8)
                 shot("A-built")
