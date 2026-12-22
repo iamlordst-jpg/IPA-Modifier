@@ -131,8 +131,10 @@ final class IPACoreTests: XCTestCase {
         let workspace = try Workspace.unpack(ipa: makeIPA(), into: temp.appendingPathComponent("work"))
         try Signer.sign(workspace, identity: identity, entitlements: nil)
         let details = try run(["codesign", "-dvvv", "--entitlements", "-", "--xml", workspace.appURL.path])
-        XCTAssertTrue(details.contains("TeamIdentifier=TEAM123456"), details)
-        XCTAssertTrue(details.contains("TEAM123456.com.example.demo"), details)
+        XCTAssertTrue(details.contains("TeamIdentifier=TEAM123456"), details.replacingOccurrences(of: "\n", with: " | "))
+        let entitled = try XCTUnwrap(MachOFile(url: workspace.executableURL()).entitlements())
+        XCTAssertTrue(String(decoding: entitled, as: UTF8.self).contains("TEAM123456.com.example.demo"),
+                      String(decoding: entitled, as: UTF8.self).replacingOccurrences(of: "\n", with: " "))
 
         var legacy = identity
         legacy.p12 = temp.appendingPathComponent("legacy.p12")

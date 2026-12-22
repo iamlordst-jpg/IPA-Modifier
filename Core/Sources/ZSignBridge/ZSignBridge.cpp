@@ -33,7 +33,7 @@ int fail(const char *fallback, char *error, size_t length) {
 }
 }
 
-int zk_sign(const char *appPath, const char *p12Path, const char *password,
+int zk_sign(const char *appPath, const char *certificatePath, const char *p12Path, const char *password,
             const char *profilePath, const char *entitlementsPath, int adhoc,
             char *error, size_t errorLength) {
     std::lock_guard<std::mutex> lock(zkMutex);
@@ -42,7 +42,7 @@ int zk_sign(const char *appPath, const char *p12Path, const char *password,
     ERR_clear_error();
     ZLog::SetLogLever(ZLog::E_ERROR);
     ZSignAsset asset;
-    if (!asset.Init("", p12Path, profilePath, entitlementsPath, password, adhoc != 0, false, false)) {
+    if (!asset.Init(certificatePath, p12Path, profilePath, entitlementsPath, password, adhoc != 0, false, false)) {
         return fail("Could not load the signing identity.", error, errorLength);
     }
     ZBundle bundle;
@@ -53,7 +53,7 @@ int zk_sign(const char *appPath, const char *p12Path, const char *password,
     return 0;
 }
 
-int zk_check_identity(const char *p12Path, const char *password, const char *profilePath,
+int zk_check_identity(const char *certificatePath, const char *p12Path, const char *password, const char *profilePath,
                       char *commonName, size_t commonNameLength,
                       char *teamID, size_t teamIDLength,
                       char *error, size_t errorLength) {
@@ -63,7 +63,7 @@ int zk_check_identity(const char *p12Path, const char *password, const char *pro
     ERR_clear_error();
     ZLog::SetLogLever(ZLog::E_ERROR);
     ZSignAsset asset;
-    if (!asset.Init("", p12Path, profilePath, "", password, false, false, false)) {
+    if (!asset.Init(certificatePath, p12Path, profilePath, "", password, false, false, false)) {
         return fail("The certificate, password and profile do not match.", error, errorLength);
     }
     copyOut(asset.m_strSubjectCN, commonName, commonNameLength);

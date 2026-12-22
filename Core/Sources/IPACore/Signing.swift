@@ -1,4 +1,5 @@
 import Foundation
+import Security
 import ZSignBridge
 
 public struct ProvisioningProfile {
@@ -60,14 +61,58 @@ public struct SigningIdentity {
 }
 
 public enum Signer {
+    /// Older .p12 files use RC2, which the bundled OpenSSL cannot read but Apple's
+    /// Security framework can. Unpack those into a DER key and certificate.
+    private static func unpack(_ identity: SigningIdentity) throws -> (key: URL, certificate: URL) {
+        var options: [String: Any] = [kSecImportExportPassphrase as String: identity.password]
+        #if os(macOS)
+        if #available(macOS 15.0, *) { options[kSecImportToMemoryOnly as String] = true }
+        #endif
+        var items: CFArray?
+        let status = SecPKCS12Import(try Data(contentsOf: identity.p12) as CFData, options as CFDictionary, &items)
+        guard status == errSecSuccess,
+              let first = (items as? [[String: Any]])?.first,
+              let value = first[kSecImportItemIdentity as String]
+        else { throw IPAError("The .p12 could not be opened. Check the password.") }
+        let secIdentity = value as! SecIdentity
+        var certificate: SecCertificate?
+        var key: SecKey?
+        guard SecIdentityCopyCertificate(secIdentity, &certificate) == errSecSuccess, let certificate,
+              SecIdentityCopyPrivateKey(secIdentity, &key) == errSecSuccess, let key,
+              let keyData = SecKeyCopyExternalRepresentation(key, nil) as Data?
+        else { throw IPAError("The private key in the .p12 cannot be read.") }
+
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let keyURL = folder.appendingPathComponent("key.der")
+        let certificateURL = folder.appendingPathComponent("certificate.der")
+        try keyData.write(to: keyURL, options: .completeFileProtection)
+        try (SecCertificateCopyData(certificate) as Data).write(to: certificateURL)
+        return (keyURL, certificateURL)
+    }
+
+    /// Runs a zsign call with the .p12 as is, then with the unpacked key if that fails.
+    private static func withKey(_ identity: SigningIdentity,
+                                _ call: (_ certificate: String, _ key: String) throws -> Void) throws {
+        do {
+            try call("", identity.p12.path)
+        } catch {
+            guard let files = try? unpack(identity) else { throw error }
+            defer { try? FileManager.default.removeItem(at: files.key.deletingLastPathComponent()) }
+            try call(files.certificate.path, files.key.path)
+        }
+    }
+
     /// Returns the certificate common name and team, or throws why they do not match.
     public static func check(_ identity: SigningIdentity) throws -> (commonName: String, teamID: String) {
         var name = [CChar](repeating: 0, count: 512)
         var team = [CChar](repeating: 0, count: 128)
         var error = [CChar](repeating: 0, count: 2048)
-        let status = zk_check_identity(identity.p12.path, identity.password, identity.profile.path,
-                                       &name, name.count, &team, team.count, &error, error.count)
-        guard status == 0 else { throw IPAError(text(error)) }
+        try withKey(identity) { certificate, key in
+            let status = zk_check_identity(certificate, key, identity.password, identity.profile.path,
+                                           &name, name.count, &team, team.count, &error, error.count)
+            guard status == 0 else { throw IPAError(text(error)) }
+        }
         return (text(name), text(team))
     }
 
@@ -93,11 +138,18 @@ public enum Signer {
             try Plist.write(values, to: url, format: .xml)
             file = url
         }
-        var error = [CChar](repeating: 0, count: 2048)
-        let status = zk_sign(workspace.appURL.path, identity?.p12.path ?? "", identity?.password ?? "",
-                             identity?.profile.path ?? "", file?.path ?? "", identity == nil ? 1 : 0,
-                             &error, error.count)
-        guard status == 0 else { throw IPAError(text(error)) }
+        func run(_ certificate: String, _ key: String) throws {
+            var error = [CChar](repeating: 0, count: 2048)
+            let status = zk_sign(workspace.appURL.path, certificate, key, identity?.password ?? "",
+                                 identity?.profile.path ?? "", file?.path ?? "", identity == nil ? 1 : 0,
+                                 &error, error.count)
+            guard status == 0 else { throw IPAError(text(error)) }
+        }
+        if let identity {
+            try withKey(identity) { try run($0, $1) }
+        } else {
+            try run("", "")
+        }
     }
 
     private static func text(_ buffer: [CChar]) -> String {
